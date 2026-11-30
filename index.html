@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Stamp Punch">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-512.png">
+<link rel="manifest" href="manifest.json">
+<title>Stamp Punch</title>
+<style>
+  :root {
+    --paper: #fbf7ee;
+    --line: #dfe7f1;
+    --ink: #2b2620;
+    --accent: #e0573b;
+    --muted: #8a8174;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%; background: #000; color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    overscroll-behavior: none; -webkit-user-select: none; user-select: none;
+    -webkit-touch-callout: none;
+  }
+  button { font: inherit; border: 0; background: none; color: inherit; cursor: pointer; }
+
+  /* ---------- Camera ---------- */
+  #camera { position: fixed; inset: 0; overflow: hidden; touch-action: none; background: #000; }
+  #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #mask { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #mask .dim { fill: rgba(0,0,0,.62); fill-rule: evenodd; }
+  #mask .edge { fill: none; stroke: rgba(255,255,255,.9); stroke-width: 1.25; }
+  #flash {
+    position: absolute; background: #fff; opacity: 0; pointer-events: none;
+  }
+  #flash.go { animation: flash .35s ease-out; }
+  @keyframes flash { 0% { opacity: 0; } 15% { opacity: .9; } 100% { opacity: 0; } }
+
+  .top {
+    position: absolute; left: 0; right: 0; top: 0;
+    padding: calc(14px + env(safe-area-inset-top)) 18px 0;
+    display: flex; justify-content: center; align-items: flex-start; gap: 12px;
+    color: #fff; text-align: center; pointer-events: none;
+  }
+  .hint { font-size: 14px; line-height: 1.35; opacity: .9; max-width: 300px; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  .hint b { font-weight: 600; }
+  #torch {
+    position: absolute; right: 16px; top: calc(10px + env(safe-area-inset-top));
+    width: 40px; height: 40px; border-radius: 50%; background: rgba(0,0,0,.45);
+    color: #fff; font-size: 18px; pointer-events: auto;
+  }
+  #torch.on { background: #ffd54a; color: #000; }
+  #sizeLabel {
+    position: absolute; color: rgba(255,255,255,.85); font-size: 12px; letter-spacing: .04em;
+    text-align: center; width: 120px; pointer-events: none; text-shadow: 0 1px 2px rgba(0,0,0,.7);
+  }
+
+  .bottom {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    padding: 0 30px calc(24px + env(safe-area-inset-bottom));
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  }
+  #shutter {
+    width: 78px; height: 78px; border-radius: 50%;
+    background: #fff; box-shadow: 0 0 0 5px rgba(0,0,0,.35), 0 0 0 9px #fff;
+    transition: transform .08s;
+  }
+  #shutter:active { transform: scale(.9); }
+  #shutter:disabled { opacity: .4; }
+  #toAlbum {
+    justify-self: start; position: relative; width: 56px; height: 56px; border-radius: 12px;
+    background: rgba(255,255,255,.18); display: grid; place-items: center; overflow: visible;
+  }
+  #toAlbum img { width: 46px; height: 46px; object-fit: contain; filter: drop-shadow(0 1px 1px rgba(0,0,0,.5)); }
+  #toAlbum .ph { color: #fff; font-size: 11px; line-height: 1.1; text-align: center; opacity: .85; }
+  #count {
+    position: absolute; top: -6px; right: -6px; min-width: 22px; height: 22px; padding: 0 6px;
+    border-radius: 11px; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700;
+    display: grid; place-items: center;
+  }
+  #count:empty { display: none; }
+
+  #camMsg {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 16px; padding: 32px; text-align: center; color: #fff; background: #111;
+  }
+  #camMsg[hidden] { display: none; }
+  #camMsg p { margin: 0; max-width: 320px; line-height: 1.45; opacity: .9; }
+
+  .pill {
+    padding: 13px 22px; border-radius: 999px; font-weight: 600; font-size: 16px;
+    background: #fff; color: #000;
+  }
+  .pill.primary { background: var(--accent); color: #fff; }
+  .pill.ghost { background: rgba(0,0,0,.06); color: var(--ink); }
+  .pill.danger { background: rgba(224,87,59,.12); color: var(--accent); }
+
+  /* ---------- Sheets (preview + detail) ---------- */
+  .sheet {
+    position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 22px; padding: 24px;
+    background: rgba(20,16,12,.55); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  }
+  .sheet[hidden] { display: none; }
+  .card {
+    background: var(--paper); border-radius: 22px; padding: 30px 30px 22px;
+    display: flex; flex-direction: column; align-items: center; gap: 18px;
+    box-shadow: 0 20px 50px rgba(0,0,0,.35); width: min(360px, 100%);
+  }
+  .card img {
+    width: min(240px, 62vw); aspect-ratio: 1; display: block;
+    filter: drop-shadow(0 2px 3px rgba(0,0,0,.35));
+  }
+  .card .meta { margin: -4px 0 0; color: var(--muted); font-size: 13px; }
+  .card .row { display: flex; gap: 10px; width: 100%; }
+  .card .row .pill { flex: 1; }
+  .linkbtn { color: var(--muted); font-size: 15px; padding: 6px 12px; }
+
+  /* ---------- Album ---------- */
+  #album {
+    position: fixed; inset: 0; z-index: 10; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    background-color: var(--paper);
+    background-image:
+      linear-gradient(90deg, transparent 38px, rgba(224,87,59,.35) 38px, rgba(224,87,59,.35) 39.5px, transparent 39.5px),
+      repeating-linear-gradient(180deg, transparent 0 31px, var(--line) 31px 32px);
+    transform: translateX(100%); transition: transform .28s ease; visibility: hidden;
+  }
+  #album.open { transform: none; visibility: visible; }
+  #album header {
+    position: sticky; top: 0; z-index: 2;
+    padding: calc(10px + env(safe-area-inset-top)) 14px 10px 14px;
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+    background: rgba(251,247,238,.92); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    border-bottom: 1px solid rgba(0,0,0,.06);
+  }
+  #album h1 { margin: 0; font-size: 17px; font-weight: 700; text-align: center; }
+  #album h1 small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); }
+  #back { justify-self: start; color: var(--accent); font-size: 16px; padding: 8px 4px; }
+  #saveAll { justify-self: end; color: var(--accent); font-size: 16px; padding: 8px 4px; }
+  #saveAll:disabled { opacity: .35; }
+  #grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    gap: 22px 18px; padding: 26px 22px 40px 54px;
+  }
+  #grid button { padding: 0; aspect-ratio: 1; }
+  #grid img {
+    width: 100%; height: 100%; display: block;
+    filter: drop-shadow(0 1.5px 1.5px rgba(0,0,0,.32));
+  }
+  #empty { text-align: center; color: var(--muted); padding: 60px 30px 0 50px; line-height: 1.5; }
+  #empty[hidden] { display: none; }
+  #installTip {
+    margin: 0 22px 30px 54px; padding: 14px 16px; border-radius: 14px;
+    background: rgba(0,0,0,.05); color: var(--ink); font-size: 14px; line-height: 1.45;
+  }
+  #installTip[hidden] { display: none; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: calc(120px + env(safe-area-inset-bottom)); z-index: 40;
+    transform: translateX(-50%); background: rgba(0,0,0,.8); color: #fff;
+    padding: 10px 16px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s;
+    pointer-events: none; white-space: nowrap;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<main id="camera">
+  <video id="video" playsinline muted autoplay></video>
+  <svg id="mask" xmlns="http://www.w3.org/2000/svg">
+    <path class="dim" id="dimPath"></path>
+    <path class="edge" id="edgePath"></path>
+  </svg>
+  <div id="flash"></div>
+  <div id="sizeLabel">1 inch punch</div>
+
+  <div class="top">
+    <div class="hint">Line it up inside the punch.<br><b>No zoom</b>: move the phone, not the picture.</div>
+  </div>
+  <button id="torch" hidden aria-label="Flashlight">&#9889;&#xFE0E;</button>
+
+  <div class="bottom">
+    <button id="toAlbum" aria-label="Open my stamps">
+      <span class="ph" id="albumPh">My<br>stamps</span>
+      <img id="lastThumb" alt="" hidden>
+      <span id="count"></span>
+    </button>
+    <button id="shutter" aria-label="Punch"></button>
+    <span></span>
+  </div>
+
+  <div id="camMsg" hidden>
+    <p id="camMsgText">Stamp Punch needs your camera to punch out stamps.</p>
+    <button class="pill" id="startCam">Turn on camera</button>
+  </div>
+</main>
+
+<section id="album" aria-label="My stamps">
+  <header>
+    <button id="back">&#8249; Camera</button>
+    <h1>My Stamps<small id="albumCount"></small></h1>
+    <button id="saveAll">Save all</button>
+  </header>
+  <div id="grid"></div>
+  <p id="empty">No stamps yet.<br>Go punch something!</p>
+  <p id="installTip" hidden>
+    <b>Tip:</b> In Safari, tap the Share button, then <b>Add to Home Screen</b>.
+    It opens like a normal app, and your stamps stay safer there.
+  </p>
+</section>
+
+<section class="sheet" id="preview" hidden>
+  <div class="card">
+    <img id="previewImg" alt="Your new stamp">
+    <div class="row">
+      <button class="pill ghost" id="retake">Retake</button>
+      <button class="pill primary" id="keep">Keep</button>
+    </div>
+  </div>
+</section>
+
+<section class="sheet" id="detail" hidden>
+  <div class="card">
+    <img id="detailImg" alt="Stamp">
+    <p class="meta" id="detailDate"></p>
+    <div class="row">
+      <button class="pill danger" id="del">Delete</button>
+      <button class="pill primary" id="share">Save / Share</button>
+    </div>
+    <button class="linkbtn" id="closeDetail">Close</button>
+  </div>
+</section>
+
+<div id="toast"></div>
+
+<script>
+/* ============================================================
+   Stamp Punch
+   ------------------------------------------------------------
+   The punch frame is fixed. There is no zoom and no cropping
+   control: whatever sits inside the frame is what you get,
+   exactly like a real paper punch.
+   ============================================================ */
+
+// ---- Settings ------------------------------------------------
+const OUT_PX    = 600;  // saved stamp size: 600 px = 1 inch at 600 dpi
+const TEETH     = 10;   // perforation teeth per side
+const BITE      = 0.28; // size of each perforation bite (fraction of tooth spacing)
+const INCH_CSS  = 153;  // about 1 real inch on current iPhone screens (460 ppi at 3x)
+
+// ---- Shortcuts -----------------------------------------------
+const $ = id => document.getElementById(id);
+const video = $('video');
+let stream = null, track = null, torchOn = false;
+let frame = { x: 0, y: 0, s: 0 };
+let pending = null;        // stamp blob waiting for Keep / Retake
+let stamps = [];           // [{id, created, blob, url}]
+let current = null;        // stamp shown in the detail view
+
+// ---- The perforated stamp outline ----------------------------
+// Square of size S at (x, y), with semicircle "bites" cut into every edge,
+// like a postage stamp. Used for the on-screen frame AND the saved cut-out,
+// so what you see is exactly what you get.
+function stampPath(x, y, S) {
+  const p = S / TEETH, r = p * BITE;
+  let d = `M${x} ${y}`;
+  for (let i = 0; i < TEETH; i++) {                 // top, left to right
+    const c = x + (i + .5) * p;
+    d += `L${c - r} ${y}A${r} ${r} 0 0 0 ${c + r} ${y}`;
+  }
+  d += `L${x + S} ${y}`;
+  for (let i = 0; i < TEETH; i++) {                 // right, top to bottom
+    const c = y + (i + .5) * p;
+    d += `L${x + S} ${c - r}A${r} ${r} 0 0 0 ${x + S} ${c + r}`;
+  }
+  d += `L${x + S} ${y + S}`;
+  for (let i = TEETH - 1; i >= 0; i--) {            // bottom, right to left
+    const c = x + (i + .5) * p;
+    d += `L${c + r} ${y + S}A${r} ${r} 0 0 0 ${c - r} ${y + S}`;
+  }
+  d += `L${x} ${y + S}`;
+  for (let i = TEETH - 1; i >= 0; i--) {            // left, bottom to top
+    const c = y + (i + .5) * p;
+    d += `L${x} ${c + r}A${r} ${r} 0 0 0 ${x} ${c - r}`;
+  }
+  return d + 'Z';
+}
+
+// ---- Layout of the punch frame -------------------------------
+function layout() {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const S = Math.round(Math.min(INCH_CSS, vw * 0.62, vh * 0.42));
+  const x = Math.round((vw - S) / 2);
+  const y = Math.round((vh - S) / 2 - vh * 0.04);
+  frame = { x, y, s: S };
+
+  const mask = $('mask');
+  mask.setAttribute('viewBox', `0 0 ${vw} ${vh}`);
+  const hole = stampPath(x, y, S);
+  $('dimPath').setAttribute('d', `M0 0H${vw}V${vh}H0Z ${hole}`);
+  $('edgePath').setAttribute('d', hole);
+
+  const f = $('flash');
+  Object.assign(f.style, { left: x + 'px', top: y + 'px', width: S + 'px', height: S + 'px' });
+  f.style.clipPath = f.style.webkitClipPath = `path('${stampPath(0, 0, S)}')`;
+
+  const lbl = $('sizeLabel');
+  lbl.style.left = (vw / 2 - 60) + 'px';
+  lbl.style.top = (y + S + 10) + 'px';
+}
+window.addEventListener('resize', layout);
+window.addEventListener('orientationchange', () => setTimeout(layout, 250));
+
+// Block pinch-zoom gestures everywhere (no "electronic fitting").
+['gesturestart', 'gesturechange', 'gestureend'].forEach(ev =>
+  document.addEventListener(ev, e => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', e => {
+  if (e.touches.length > 1) e.preventDefault();
+}, { passive: false });
+let lastTouch = 0;
+document.addEventListener('touchend', e => {           // block double-tap zoom
+  const now = Date.now();
+  if (now - lastTouch < 300) e.preventDefault();
+  lastTouch = now;
+}, { passive: false });
+
+// ---- Camera --------------------------------------------------
+async function startCamera() {
+  stopCamera();
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    return showCamMsg('This browser cannot use the camera. Open this page in Safari.');
+  }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        facingMode: { ideal: 'environment' },     // back camera
+        width: { ideal: 3840 }, height: { ideal: 2160 }  // as sharp as the phone allows
+      }
+    });
+  } catch (err) {
+    const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
+    return showCamMsg(denied
+      ? 'Camera access is turned off. On your iPhone go to Settings › Apps › Safari › Camera and choose Allow (or Ask), then try again.'
+      : 'The camera could not start. Close other apps using the camera and try again.');
+  }
+  track = stream.getVideoTracks()[0];
+  video.srcObject = stream;
+  try { await video.play(); } catch (e) {}
+  $('camMsg').hidden = true;
+  $('shutter').disabled = false;
+  await lockLens();
+  setupTorch();
+}
+
+function stopCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; track = null; torchOn = false;
+  $('torch').classList.remove('on');
+}
+
+// Keep the lens at plain 1x: no optical or digital zoom.
+async function lockLens() {
+  try {
+    const caps = track.getCapabilities ? track.getCapabilities() : {};
+    const adv = {};
+    if (caps.zoom && caps.zoom.min <= 1 && caps.zoom.max >= 1) adv.zoom = 1;
+    if (caps.focusMode && caps.focusMode.includes('continuous')) adv.focusMode = 'continuous';
+    if (Object.keys(adv).length) await track.applyConstraints({ advanced: [adv] });
+  } catch (e) {}
+}
+
+function setupTorch() {
+  let has = false;
+  try { has = !!(track.getCapabilities && track.getCapabilities().torch); } catch (e) {}
+  $('torch').hidden = !has;
+}
+$('torch').onclick = async () => {
+  if (!track) return;
+  torchOn = !torchOn;
+  try { await track.applyConstraints({ advanced: [{ torch: torchOn }] }); }
+  catch (e) { torchOn = false; }
+  $('torch').classList.toggle('on', torchOn);
+};
+
+function showCamMsg(text) {
+  $('camMsgText').textContent = text;
+  $('camMsg').hidden = false;
+  $('shutter').disabled = true;
+}
+$('startCam').onclick = startCamera;
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !$('album').classList.contains('open')) {
+    if (!track || track.readyState === 'ended') startCamera();
+  }
+});
+
+// ---- Punch! --------------------------------------------------
+// Takes exactly what is inside the frame on screen. Nothing else.
+function punch() {
+  const W = video.videoWidth, H = video.videoHeight;
+  if (!W || !H) return null;
+  const vr = video.getBoundingClientRect();
+  const scale = Math.max(vr.width / W, vr.height / H);       // matches object-fit: cover
+  const ox = vr.left + (vr.width - W * scale) / 2;
+  const oy = vr.top + (vr.height - H * scale) / 2;
+  const sx = (frame.x - ox) / scale;
+  const sy = (frame.y - oy) / scale;
+  const ss = frame.s / scale;
+
+  const c = document.createElement('canvas');
+  c.width = c.height = OUT_PX;
+  const g = c.getContext('2d');
+  g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
+  g.clip(new Path2D(stampPath(0, 0, OUT_PX)));   // perforated edge, transparent outside
+  g.drawImage(video, sx, sy, ss, ss, 0, 0, OUT_PX, OUT_PX);
+  return c;
+}
+
+$('shutter').onclick = () => {
+  const c = punch();
+  if (!c) return toast('Camera not ready yet');
+  const f = $('flash');
+  f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+  c.toBlob(blob => {
+    if (!blob) return toast('Could not punch that, try again');
+    pending = blob;
+    const img = $('previewImg');
+    if (img.src) URL.revokeObjectURL(img.src);
+    img.src = URL.createObjectURL(blob);
+    $('preview').hidden = false;
+  }, 'image/png');
+};
+
+$('retake').onclick = () => { pending = null; $('preview').hidden = true; };
+$('keep').onclick = async () => {
+  if (!pending) return;
+  const blob = pending; pending = null;
+  $('preview').hidden = true;
+  try {
+    await addStamp(blob);
+    await loadStamps();
+    toast('Added to My Stamps');
+  } catch (e) {
+    toast('Could not save that stamp');
+  }
+};
+
+// ---- Storage (on this phone, in IndexedDB) ------------------
+const dbReady = new Promise((resolve, reject) => {
+  const req = indexedDB.open('stamp-punch', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('stamps', { keyPath: 'id', autoIncrement: true });
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+function store(mode) {
+  return dbReady.then(db => db.transaction('stamps', mode).objectStore('stamps'));
+}
+function done(req) {
+  return new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+}
+async function addStamp(blob) {
+  const data = await blob.arrayBuffer();            // stored as raw bytes (most reliable on iPhone)
+  const s = await store('readwrite');
+  return done(s.add({ created: Date.now(), data }));
+}
+async function deleteStamp(id) {
+  const s = await store('readwrite');
+  return done(s.delete(id));
+}
+async function loadStamps() {
+  const s = await store('readonly');
+  const rows = await done(s.getAll());
+  stamps.forEach(st => URL.revokeObjectURL(st.url));
+  stamps = rows.reverse().map(r => {
+    const blob = new Blob([r.data], { type: 'image/png' });
+    return { id: r.id, created: r.created, blob, url: URL.createObjectURL(blob) };
+  });
+  renderAlbum();
+}
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+// ---- Album ---------------------------------------------------
+function renderAlbum() {
+  const grid = $('grid');
+  grid.innerHTML = '';
+  stamps.forEach(st => {
+    const b = document.createElement('button');
+    const tilt = (((st.id * 37) % 7) - 3) * 0.7;      // a little scrapbook tilt
+    b.style.transform = `rotate(${tilt}deg)`;
+    b.setAttribute('aria-label', 'Stamp from ' + niceDate(st.created));
+    const img = document.createElement('img');
+    img.src = st.url; img.alt = '';
+    b.appendChild(img);
+    b.onclick = () => openDetail(st);
+    grid.appendChild(b);
+  });
+  const n = stamps.length;
+  $('empty').hidden = n > 0;
+  $('saveAll').disabled = n === 0;
+  $('albumCount').textContent = n ? `${n} stamp${n === 1 ? '' : 's'}` : '';
+  $('count').textContent = n ? String(n) : '';
+  const thumb = $('lastThumb');
+  if (n) { thumb.src = stamps[0].url; thumb.hidden = false; $('albumPh').hidden = true; }
+  else { thumb.hidden = true; $('albumPh').hidden = false; }
+}
+
+$('toAlbum').onclick = () => {
+  $('album').classList.add('open');
+  stopCamera();                                     // save battery while browsing
+};
+$('back').onclick = () => {
+  $('album').classList.remove('open');
+  startCamera();
+};
+
+function openDetail(st) {
+  current = st;
+  $('detailImg').src = st.url;
+  $('detailDate').textContent = 'Punched ' + niceDate(st.created);
+  resetDelete();
+  $('detail').hidden = false;
+}
+$('closeDetail').onclick = () => { $('detail').hidden = true; current = null; };
+
+let delArmed = false, delTimer = null;
+function resetDelete() { delArmed = false; clearTimeout(delTimer); $('del').textContent = 'Delete'; }
+$('del').onclick = async () => {
+  if (!current) return;
+  if (!delArmed) {
+    delArmed = true; $('del').textContent = 'Tap to confirm';
+    delTimer = setTimeout(resetDelete, 3000);
+    return;
+  }
+  resetDelete();
+  await deleteStamp(current.id);
+  $('detail').hidden = true; current = null;
+  await loadStamps();
+  toast('Stamp deleted');
+};
+
+// ---- Save / share --------------------------------------------
+// Opens the iPhone share sheet: Save Image (to Photos), Save to Files,
+// AirDrop, Print, Messages, etc. The PNG keeps its see-through edges.
+function fileFor(st, i) {
+  const d = new Date(st.created);
+  const pad = n => String(n).padStart(2, '0');
+  const name = `stamp-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}${i != null ? '-' + (i + 1) : ''}.png`;
+  return new File([st.blob], name, { type: 'image/png' });
+}
+async function shareFiles(files) {
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files }); } catch (e) { /* cancelled */ }
+    return;
+  }
+  files.forEach(f => {                              // fallback: plain downloads
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(f); a.download = f.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  });
+}
+$('share').onclick = () => { if (current) shareFiles([fileFor(current)]); };
+$('saveAll').onclick = () => { if (stamps.length) shareFiles(stamps.map((st, i) => fileFor(st, i))); };
+
+// ---- Little helpers ------------------------------------------
+function niceDate(t) {
+  return new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+let toastTimer = null;
+function toast(msg) {
+  const t = $('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+
+// Show the "Add to Home Screen" tip in Safari only.
+const isiOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const standalone = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+$('installTip').hidden = !(isiOS && !standalone);
+
+// Offline support
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+// ---- Go ------------------------------------------------------
+layout();
+loadStamps().catch(() => {});
+startCamera();
+</script>
+</body>
+</html>
