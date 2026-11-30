@@ -187,7 +187,7 @@
   <div id="sizeLabel">1 inch punch</div>
 
   <div class="top">
-    <div class="hint">Line it up inside the punch.<br><b>No zoom</b>: move the phone, not the picture.</div>
+    <div class="hint">Line it up, then tap anywhere to punch.<br><b>No zoom</b>: move the phone, not the picture.</div>
   </div>
   <button id="torch" hidden aria-label="Flashlight">&#9889;&#xFE0E;</button>
 
@@ -448,6 +448,13 @@ $('shutter').onclick = () => {
   }, 'image/png');
 };
 
+// Tap anywhere on the camera view to punch, not just the round button.
+$('camera').addEventListener('click', e => {
+  if (e.target.closest('button') || e.target.closest('#camMsg')) return;
+  if (!$('preview').hidden) return;
+  $('shutter').click();
+});
+
 $('retake').onclick = () => { pending = null; $('preview').hidden = true; };
 $('keep').onclick = async () => {
   if (!pending) return;
@@ -605,6 +612,36 @@ $('back').onclick = () => {
   $('album').classList.remove('open');
   startCamera();
 };
+
+// Swipe right on My Stamps to go back to the camera (the page follows your finger).
+(() => {
+  const al = $('album');
+  let sx = 0, sy = 0, dx = 0, mode = null;
+  al.addEventListener('touchstart', e => {
+    if (e.touches.length !== 1) return;
+    sx = e.touches[0].clientX; sy = e.touches[0].clientY; dx = 0; mode = null;
+  }, { passive: true });
+  al.addEventListener('touchmove', e => {
+    if (e.touches.length !== 1) return;
+    const mx = e.touches[0].clientX - sx, my = e.touches[0].clientY - sy;
+    if (!mode && (Math.abs(mx) > 10 || Math.abs(my) > 10)) {
+      mode = (mx > 0 && Math.abs(mx) > Math.abs(my) * 1.2) ? 'swipe' : 'scroll';
+    }
+    if (mode !== 'swipe') return;
+    e.preventDefault();
+    dx = Math.max(0, mx);
+    al.style.transition = 'none';
+    al.style.transform = 'translateX(' + dx + 'px)';
+  }, { passive: false });
+  const end = () => {
+    if (mode !== 'swipe') return;
+    mode = null;
+    al.style.transition = ''; al.style.transform = '';
+    if (dx > Math.min(110, window.innerWidth * 0.28)) $('back').click();
+  };
+  al.addEventListener('touchend', end);
+  al.addEventListener('touchcancel', end);
+})();
 
 function openDetail(st) {
   current = st;
