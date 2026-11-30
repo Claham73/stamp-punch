@@ -159,6 +159,12 @@
     background: rgba(0,0,0,.05); color: var(--ink); font-size: 14px; line-height: 1.45;
   }
   #installTip[hidden] { display: none; }
+  #autoRow {
+    display: flex; align-items: center; gap: 12px; margin: 10px 22px 6px 54px; padding: 14px 16px;
+    border-radius: 14px; background: rgba(0,0,0,.05); font-size: 15px; line-height: 1.35;
+  }
+  #autoRow input { width: 22px; height: 22px; accent-color: var(--accent); flex: none; margin: 0; }
+  #storeNote { margin: 6px 22px 24px 54px; color: var(--muted); font-size: 12px; }
 
   #toast {
     position: fixed; left: 50%; bottom: calc(120px + env(safe-area-inset-bottom)); z-index: 40;
@@ -209,6 +215,8 @@
   </header>
   <div id="grid"></div>
   <p id="empty">No stamps yet.<br>Go punch something!</p>
+  <label id="autoRow"><input type="checkbox" id="autoSave"> Also save each new stamp to Photos</label>
+  <p id="storeNote"></p>
   <p id="installTip" hidden>
     <b>Tip:</b> In Safari, tap the Share button, then <b>Add to Home Screen</b>.
     It opens like a normal app, and your stamps stay safer there.
@@ -445,6 +453,10 @@ $('keep').onclick = async () => {
   if (!pending) return;
   const blob = pending; pending = null;
   $('preview').hidden = true;
+  if (autoSaveOn()) {                               // open Save to Photos right away
+    const file = new File([blob], 'stamp-' + Date.now() + '.png', { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) navigator.share({ files: [file] }).catch(() => {});
+  }
   try {
     await addStamp(blob);
     await loadStamps();
@@ -454,39 +466,111 @@ $('keep').onclick = async () => {
   }
 };
 
-// ---- Storage (on this phone, in IndexedDB) ------------------
+// ---- Storage (on this phone) ---------------------------------
+// Every stamp is kept in TWO places on the phone: the app database
+// (IndexedDB) and the app's file cache. If iOS clears one of them,
+// the album is rebuilt from the other.
+const STAMP_CACHE = 'stamp-punch-stamps';
 const dbReady = new Promise((resolve, reject) => {
   const req = indexedDB.open('stamp-punch', 1);
   req.onupgradeneeded = () => req.result.createObjectStore('stamps', { keyPath: 'id', autoIncrement: true });
   req.onsuccess = () => resolve(req.result);
   req.onerror = () => reject(req.error);
 });
-function store(mode) {
-  return dbReady.then(db => db.transaction('stamps', mode).objectStore('stamps'));
+function withTimeout(p, ms) {
+  return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 }
-function done(req) {
-  return new Promise((res, rej) => { req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error); });
+// Runs one database job and waits until it is fully written.
+function idbRun(mode, fn) {
+  return withTimeout(dbReady, 4000).then(db => new Promise((res, rej) => {
+    const tx = db.transaction('stamps', mode);
+    const out = fn(tx.objectStore('stamps'));
+    tx.oncomplete = () => res(out && 'result' in out ? out.result : out);
+    tx.onerror = () => rej(tx.error);
+    tx.onabort = () => rej(tx.error);
+  }));
 }
+function cacheKey(created) { return 'stamps/' + created + '.png'; }
+function pngResponse(blob) { return new Response(blob, { headers: { 'Content-Type': 'image/png' } }); }
+
 async function addStamp(blob) {
-  const data = await blob.arrayBuffer();            // stored as raw bytes (most reliable on iPhone)
-  const s = await store('readwrite');
-  return done(s.add({ created: Date.now(), data }));
+  const created = Date.now();
+  const data = await blob.arrayBuffer();
+  let saved = 0;
+  try { await idbRun('readwrite', s => s.add({ created, data })); saved++; } catch (e) {}
+  try {
+    const c = await caches.open(STAMP_CACHE);
+    await c.put(cacheKey(created), pngResponse(new Blob([data], { type: 'image/png' })));
+    saved++;
+  } catch (e) {}
+  if (!saved) throw new Error('not saved');
 }
-async function deleteStamp(id) {
-  const s = await store('readwrite');
-  return done(s.delete(id));
+
+async function deleteStamp(created) {
+  try {
+    const rows = await idbRun('readonly', s => s.getAll());
+    const ids = rows.filter(r => r.created === created).map(r => r.id);
+    if (ids.length) await idbRun('readwrite', s => { ids.forEach(id => s.delete(id)); });
+  } catch (e) {}
+  try { const c = await caches.open(STAMP_CACHE); await c.delete(cacheKey(created)); } catch (e) {}
 }
+
+let storeInfo = { db: -1, cache: -1 };
 async function loadStamps() {
-  const s = await store('readonly');
-  const rows = await done(s.getAll());
+  const byTime = new Map(), inDb = new Set(), inCache = new Set();
+  storeInfo = { db: -1, cache: -1 };
+  try {
+    const rows = await idbRun('readonly', s => s.getAll());
+    storeInfo.db = rows.length;
+    rows.forEach(r => { inDb.add(r.created); byTime.set(r.created, new Blob([r.data], { type: 'image/png' })); });
+  } catch (e) {}
+  try {
+    const c = await caches.open(STAMP_CACHE);
+    const keys = await c.keys();
+    storeInfo.cache = keys.length;
+    for (const req of keys) {
+      const name = req.url.split('/').pop();
+      const created = Number(name.replace('.png', ''));
+      if (!created) continue;
+      inCache.add(created);
+      if (byTime.has(created)) continue;
+      const res = await c.match(req);
+      if (res) byTime.set(created, await res.blob());
+    }
+  } catch (e) {}
   stamps.forEach(st => URL.revokeObjectURL(st.url));
-  stamps = rows.reverse().map(r => {
-    const blob = new Blob([r.data], { type: 'image/png' });
-    return { id: r.id, created: r.created, blob, url: URL.createObjectURL(blob) };
-  });
+  stamps = [...byTime.entries()]
+    .sort((a, b) => b[0] - a[0])
+    .map(([created, blob]) => ({ id: created, created, blob, url: URL.createObjectURL(blob) }));
   renderAlbum();
+  updateStoreNote();
+  repairCopies(byTime, inDb, inCache);
 }
+
+// If a stamp is missing from one of the two places, copy it back.
+async function repairCopies(byTime, inDb, inCache) {
+  for (const [created, blob] of byTime) {
+    if (!inDb.has(created)) {
+      try { const data = await blob.arrayBuffer(); await idbRun('readwrite', s => s.add({ created, data })); } catch (e) {}
+    }
+    if (!inCache.has(created)) {
+      try { const c = await caches.open(STAMP_CACHE); await c.put(cacheKey(created), pngResponse(blob)); } catch (e) {}
+    }
+  }
+}
+
+function updateStoreNote() {
+  const where = standalone ? 'Home Screen app' : 'Safari';
+  const part = v => (v < 0 ? 'x' : String(v));
+  $('storeNote').textContent = 'Saved on this phone · ' + where + ' · ' + part(storeInfo.db) + '/' + part(storeInfo.cache);
+}
+
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+// "Also save each new stamp to Photos" option
+function autoSaveOn() { try { return localStorage.getItem('autoSave') === '1'; } catch (e) { return false; } }
+$('autoSave').checked = autoSaveOn();
+$('autoSave').onchange = () => { try { localStorage.setItem('autoSave', $('autoSave').checked ? '1' : '0'); } catch (e) {} };
 
 // ---- Album ---------------------------------------------------
 function renderAlbum() {
